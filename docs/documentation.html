@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alert-ir-bot Documentation</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --surface: #ffffff; --ink: #1a2230; --muted: #586374;
+    --line: #c9d0da; --accent: #2456c4; --code-bg: #eef1f5;
+    --font-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #11151b; --surface: #1a202a; --ink: #e7ebf1; --muted: #9ba6b6;
+      --line: #364152; --accent: #8fb0ff; --code-bg: #232b37;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.6; }
+  .page { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 32px; max-width: 1180px; margin: 0 auto; padding: 32px 20px 80px; }
+  nav { position: sticky; top: 24px; align-self: start; font-size: 14px; }
+  nav strong { display: block; margin-bottom: 8px; color: var(--muted); font-weight: 600; }
+  nav a { display: block; padding: 4px 0; color: var(--ink); text-decoration: none; }
+  nav a:hover { color: var(--accent); }
+  main { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 36px 40px; min-width: 0; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 4px; }
+  .byline { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+  h2 { font-size: 22px; margin: 44px 0 10px; padding-top: 20px; border-top: 1px solid var(--line); }
+  h3 { font-size: 17px; margin: 28px 0 8px; }
+  p, li { max-width: 75ch; }
+  a { color: var(--accent); }
+  code { font-family: var(--font-mono); font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .table-wrap { overflow-x: auto; margin: 12px 0 18px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border: 1px solid var(--line); }
+  th { background: var(--code-bg); font-weight: 600; }
+  figure { margin: 14px 0 24px; }
+  figure img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+  figcaption { font-size: 14px; color: var(--muted); margin-top: 6px; }
+  .cta { display: inline-block; margin: 6px 0 4px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: 8px; text-decoration: none; font-weight: 600; }
+  @media (max-width: 860px) {
+    .page { grid-template-columns: 1fr; }
+    nav { position: static; }
+    main { padding: 24px 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+<nav>
+  <strong>Contents</strong>
+  <a href="#overview">Overview</a>
+  <a href="#how-it-works">How it works</a>
+  <a href="#cards">PagerDuty cards and buttons</a>
+  <a href="#architecture">Architecture</a>
+  <a href="#rules">Rules that never change</a>
+  <a href="#run-locally">Run it locally</a>
+  <a href="#configuration">Configuration</a>
+  <a href="#deployment">Deployment</a>
+  <a href="#tests">Tests</a>
+  <a href="#limits">Known limits and open items</a>
+</nav>
+<main>
+<h1>alert-ir-bot Documentation</h1>
+<p class="byline">2026-12-03 · Renzel</p>
+
+<h2 id="overview">Overview</h2>
+<p>alert-ir-bot is a Python/FastAPI service that turns an alert in the Lark alert group into one tracked incident, and makes sure a human either clears it or gets paged through PagerDuty. It never drops an alert: when anything is unclear or fails, it pages.</p>
+<p>It does four jobs:</p>
+<ul>
+  <li><strong>Reads alerts.</strong> Threshold alert cards and failed test-automation runs posted in the alert group, plus run results pushed straight to the bot over HTTP.</li>
+  <li><strong>Decides who needs to know.</strong> A policy file says which alerts page at once and which wait for a check person, and for how long.</li>
+  <li><strong>Pages through PagerDuty.</strong> One bot incident is one PagerDuty incident.</li>
+  <li><strong>Keeps one Lark card per PagerDuty incident.</strong> The card changes colour as the incident moves (triggered, acknowledged, escalated, resolved) and carries the buttons people use to decide.</li>
+</ul>
+<p>The code lives in <code>alert-ir-bot/</code> inside the design vault. <code>app/pipeline.py</code> is the flow in code and the best place to start reading. State is a single SQLite file.</p>
+
+<h2 id="how-it-works">How it works</h2>
+<p>Every alert ends in one of two places: a person clears it, or on-call is paged.</p>
+<p><a class="cta" href="flowchart.html">Open the flow chart (flowchart.html)</a></p>
+<h3>From alert to a decision</h3>
+<ol>
+  <li><strong>An alert arrives.</strong> The poller reads the alert group every 60 seconds, or the test automation pushes its run result to <code>POST /alerts</code>.</li>
+  <li><strong>Dedupe and parse.</strong> Each message id is handled once. Messages that are not alerts are ignored.</li>
+  <li><strong>Recovery?</strong> A recovery closes the open incident, and resolves PagerDuty if it was paged.</li>
+  <li><strong>Already open?</strong> A repeat of an open alert gets a "Still firing" reply in the same thread. No new incident, no second page.</li>
+  <li><strong>Open one incident</strong> and look up <code>policy.yaml</code> for the rule.</li>
+  <li><strong>Policy check.</strong> An always-page rule or severity pages at once. Failed test-automation runs are in this class.</li>
+  <li><strong>AI triage.</strong> If the AI says escalate, or fails in any way, the bot pages. AI triage is not wired yet, so today every alert that reaches this step pages.</li>
+  <li><strong>Wait for the check person.</strong> If the alert can wait and a check person is configured, the bot posts a yellow prompt card that @mentions them, and the clocks run.</li>
+  <li><strong>The answer decides.</strong> "Normal" from the check person resolves with no page. "Acknowledge" from anyone moves the incident to checking and keeps the firing clock running. When the active clock passes, the bot pages.</li>
+</ol>
+<h3>From the page to a human decision</h3>
+<ol>
+  <li><strong>The bot triggers PagerDuty</strong> through the Events API, with one dedup key per incident. If PagerDuty is unreachable it warns the group and retries every 60 seconds.</li>
+  <li><strong>PagerDuty opens the incident</strong> and alerts on-call.</li>
+  <li><strong>Zoho Flow forwards the PagerDuty event</strong> to <code>POST /pagerduty/status</code>.</li>
+  <li><strong>The bot posts the red card</strong> in the Lark group. An AI note follows 10 to 15 seconds later.</li>
+  <li><strong>A person watches the recording and presses one button.</strong> The next section covers the buttons.</li>
+  <li><strong>PagerDuty confirms, the card changes.</strong> Every later PagerDuty event comes back through Zoho Flow and edits the same card.</li>
+</ol>
+
+<h2 id="cards">PagerDuty cards and buttons</h2>
+<p>Each PagerDuty incident gets exactly one Lark card. The bot posts it red on <code>triggered</code> and edits the same message for every later state, so the group never sees a second card for the same incident.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Card colour</th><th>State</th><th>Buttons</th></tr></thead>
+  <tbody>
+    <tr><td>Red</td><td>Triggered</td><td>Inform (check person) · Normal / Resolve · Send to SRE group</td></tr>
+    <tr><td>Yellow</td><td>Acknowledged</td><td>Normal / Resolve · Send to SRE group · Create meeting</td></tr>
+    <tr><td>Orange</td><td>Escalated</td><td>Normal / Resolve · Send to SRE group</td></tr>
+    <tr><td>Green</td><td>Resolved</td><td>None</td></tr>
+  </tbody>
+</table></div>
+<p>The red card ends with a fixed "How to decide" block. A person watches the recording, then picks one button:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Button</th><th>Press it when</th><th>What the bot does</th></tr></thead>
+  <tbody>
+    <tr><td>Inform (check person)</td><td>The automation itself broke, for example an element was not found</td><td>Acknowledges in PagerDuty, then posts a yellow card in the alert group that @mentions the check person with the failed steps, the run summary, Watch recording and Open in PagerDuty</td></tr>
+    <tr><td>Normal / Resolve</td><td>The run failed only because of a maintenance or an enhancement</td><td>Resolves the incident in PagerDuty; on a card linked to a bot alert it also records outcome <code>human_normal</code></td></tr>
+    <tr><td>Send to SRE group</td><td>The service is really broken, or there is a real problem in the game</td><td>Posts a red failure card to the SRE group and paints the clicked card orange. This is the escalation decision; PagerDuty is not touched</td></tr>
+    <tr><td>Create meeting</td><td>People need to talk (yellow cards)</td><td>Creates one Lark video meeting per incident, owned by the clicker, and shows the link on the card in every later state</td></tr>
+  </tbody>
+</table></div>
+<p>Three things hold for every click:</p>
+<ul>
+  <li>The bot answers Lark at once with a toast, then does the PagerDuty call and the card edit in a background thread. Lark allows only 3 seconds for a callback.</li>
+  <li>The card never shows a state PagerDuty has not confirmed. A click calls PagerDuty first and repaints only on success.</li>
+  <li>The PagerDuty event that follows a click repaints the card the same way, so nothing doubles.</li>
+</ul>
+<p>Each card state also gets a short AI note (<code>app/ai_notes.py</code>). The note is commentary only and never a paging decision. It is written in the background and added to the card when ready, about 10 to 15 seconds later. The resolved note is stored as outcome <code>ai_summary</code> and fed into later notes.</p>
+<p>Changes made in the PagerDuty app are painted too: an escalation there turns the card orange, and a snooze is shown on the card. <code>app/cards.py</code> is the only file that knows what a card looks like.</p>
+
+<h2 id="architecture">Architecture</h2>
+<p>One FastAPI process with four HTTP routes, two background threads and one SQLite file.</p>
+<h3>HTTP routes (<code>app/main.py</code>)</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Route</th><th>Called by</th><th>Auth</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST /lark/events</code></td><td>Lark</td><td>Verification token; decrypts when <code>LARK_ENCRYPT_KEY</code> is set</td><td>Human replies in incident threads (<code>im.message.receive_v1</code>) and card button clicks (<code>card.action.trigger</code>). Messages are handled in a background task so Lark gets a fast 200. A click is refused if the token is empty</td></tr>
+    <tr><td><code>POST /pagerduty/status</code></td><td>Zoho Flow</td><td>Header <code>X-Status-Secret</code></td><td>Receives every PagerDuty event and paints the incident's card. An incident id the bot has never seen is confirmed with PagerDuty REST before any card is posted</td></tr>
+    <tr><td><code>POST /alerts</code></td><td>Test automation</td><td>Header <code>X-Alert-Secret</code>; returns 503 when no secret is configured</td><td>Receives a run result as JSON and opens or recovers the incident directly, without reading the Lark card</td></tr>
+    <tr><td><code>GET /health</code></td><td>External monitor</td><td>None</td><td>Returns 503 when the sweeper or poller goes stale, so something outside can notice the bot dying</td></tr>
+  </tbody>
+</table></div>
+<h3>Modules (<code>app/</code>)</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>File</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>pipeline.py</code></td><td>The whole flow: alert path, check-person replies, paging, PagerDuty card painting, button actions</td></tr>
+    <tr><td><code>alert_parser.py</code></td><td>Turns Lark cards and text into an <code>Alert</code>. Returns nothing for the bot's own cards, so they are never treated as alerts</td></tr>
+    <tr><td><code>policy.py</code></td><td>Reads <code>policy.yaml</code>; re-read when the file changes, no restart needed</td></tr>
+    <tr><td><code>cards.py</code></td><td>Every Lark card layout: PagerDuty card, prompt card, inform card, SRE card, the bot's own incident card</td></tr>
+    <tr><td><code>lark_client.py</code></td><td>Lark API: token, post and edit cards, replies, meetings, list messages, event decryption</td></tr>
+    <tr><td><code>pagerduty.py</code></td><td>PagerDuty Events API v2 (trigger, acknowledge, resolve) and REST calls for button clicks</td></tr>
+    <tr><td><code>ai_notes.py</code></td><td>Short AI note per card state. Runs the Claude Code CLI headless by default; there is no Anthropic API key</td></tr>
+    <tr><td><code>ai_triage.py</code></td><td>AI triage decision. Intentionally unfinished: it raises <code>NotImplementedError</code>, which the pipeline treats as "page"</td></tr>
+    <tr><td><code>workers.py</code></td><td>The two background threads</td></tr>
+    <tr><td><code>db.py</code></td><td>SQLite access, one shared connection behind a lock</td></tr>
+    <tr><td><code>config.py</code></td><td>All settings from <code>.env</code></td></tr>
+  </tbody>
+</table></div>
+<h3>Background threads (<code>app/workers.py</code>)</h3>
+<ul>
+  <li><strong>Sweeper</strong>, every <code>SWEEP_INTERVAL_SEC</code> (30 s): pages incidents whose clock has passed, retries failed PagerDuty triggers 60 s later, and announces the end of a snooze window once.</li>
+  <li><strong>Poller</strong>, every <code>LARK_POLL_INTERVAL_SEC</code> (60 s in production): reads the last 20 messages of the alert group. On its first pass it only marks them as seen, so old alerts are never handled again after a restart.</li>
+</ul>
+<p>The poller is the main alert path, not a fallback. The alert cards are posted through the same Lark app the bot logs in as, and Lark does not deliver events for an app's own messages.</p>
+<h3>Incident states</h3>
+<p>An incident moves <code>new</code> → <code>waiting</code> → <code>checking</code> → <code>paged</code> or <code>resolved</code>. <code>waiting</code> means the check person has been asked; <code>checking</code> means someone acknowledged and the firing clock is still running.</p>
+<h3>Database tables</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Table</th><th>Holds</th></tr></thead>
+  <tbody>
+    <tr><td><code>incidents</code></td><td>One row per incident: fingerprint, status, deadline, thread ids, check person, PagerDuty dedup key, policy and alert snapshots</td></tr>
+    <tr><td><code>decisions</code></td><td>Audit trail of every decision, by stage: policy, ai, reply, pagerduty</td></tr>
+    <tr><td><code>outcomes</code></td><td>How each incident ended (<code>human_normal</code>, <code>timeout_paged</code>, <code>ai_summary</code>, ...). Later AI notes and triage learn from this</td></tr>
+    <tr><td><code>processed_messages</code></td><td>Message ids already handled, so nothing is processed twice</td></tr>
+    <tr><td><code>pd_cards</code></td><td>One row per PagerDuty incident: the Lark message to edit, state, history lines, AI notes, meeting link</td></tr>
+  </tbody>
+</table></div>
+<p>The fingerprint is the normalised rule name and is the dedupe key for open incidents. The PagerDuty dedup key is the fingerprint plus the unix time, so one bot incident is one PagerDuty incident.</p>
+
+<h2 id="rules">Rules that never change</h2>
+<p>These come from the design vault's Process Flow note and are enforced in <code>app/pipeline.py</code>.</p>
+<ul>
+  <li><strong>Never drop an alert.</strong> Any failure pages: AI exception, bad JSON, unknown decision, no check person, Lark error.</li>
+  <li><strong>Only the tagged check person can say "normal".</strong> Anyone can acknowledge. Negations such as "not normal" or "not ok" are matched first and count as unclear, never as normal. There is no "escalate" word.</li>
+  <li><strong>Silence is not normal.</strong> Two clocks run from the alert's start: <code>wait_minutes</code> (nobody acknowledged; 0 means no such deadline) and <code>firing_minutes</code> (still open, acknowledged or not). Acknowledging swaps the first clock for the second and never stops it.</li>
+  <li><strong>Verdicts go to the group, not the thread.</strong> The yellow prompt and the resolved message are top-level messages in the group chat. Replies to the prompt message count as answers.</li>
+  <li><strong>One fixed Lark group, one thread per incident.</strong> A repeat of the same alert updates the same thread instead of opening a new incident.</li>
+  <li><strong>PagerDuty status reaches Lark through Zoho Flow.</strong> The card never shows a state PagerDuty has not confirmed. Zoho Flow is required.</li>
+  <li><strong>Paging is idempotent.</strong> <code>page()</code> does nothing if the incident is already paged or resolved.</li>
+  <li><strong>A snooze quiets both sides.</strong> A snooze in PagerDuty also mutes "Still firing" replies for that alert until the window ends. The bot announces the end of the window once.</li>
+  <li><strong>No unauthenticated routes.</strong> The three write routes each check a secret or token.</li>
+</ul>
+
+<h2 id="run-locally">Run it locally</h2>
+<p>Local runs need no Lark or PagerDuty credentials. <code>DRY_RUN=1</code> is the default and makes the bot log every outside call instead of making it. Run everything from <code>alert-ir-bot/</code>.</p>
+<pre><code>python3 -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env     # then set ALERT_CHAT_ID=oc_test and ALERT_BOT_SENDER_ID=cli_alertbot
+# in policy.yaml set defaults.check_person: ou_checkperson
+uvicorn app.main:app --port 8080 --reload</code></pre>
+<p>In a second terminal, walk one alert through the flow:</p>
+<pre><code>./scripts/simulate.sh alert              # fake alert: incident opened, then paged (AI triage is not wired)
+./scripts/simulate.sh alert              # same alert again: "Still firing", no second page
+export ALERT_MSG_ID=&lt;id printed by the alert step&gt;
+./scripts/simulate.sh reply normal       # check person replies: resolved (only once triage returns can_wait)
+./scripts/simulate.sh reply acknowledge  # status checking, plus the bot's own incident card
+./scripts/simulate.sh pd acknowledged    # what Zoho Flow would send to /pagerduty/status
+curl -s localhost:8080/health
+sqlite3 alert_ir.sqlite3 'select id,status,rule_name from incidents; select * from decisions;'</code></pre>
+<p>The log and the two SQLite tables show what the bot decided and why.</p>
+
+<h2 id="configuration">Configuration</h2>
+<p>All settings come from <code>.env</code> (template: <code>.env.example</code>), and the paging policy comes from <code>policy.yaml</code>. Never commit <code>.env</code>.</p>
+<h3>Main <code>.env</code> settings</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Setting</th><th>Default</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>DRY_RUN</code></td><td><code>1</code> in the template</td><td><code>1</code> logs instead of calling Lark and PagerDuty. Set <code>0</code> in production</td></tr>
+    <tr><td><code>LARK_APP_ID</code>, <code>LARK_APP_SECRET</code></td><td>empty</td><td>The Lark app the bot logs in as</td></tr>
+    <tr><td><code>LARK_VERIFICATION_TOKEN</code></td><td>empty</td><td>Checks that events and card clicks come from Lark. Clicks are refused without it</td></tr>
+    <tr><td><code>ALERT_CHAT_ID</code></td><td>empty</td><td>The alert group</td></tr>
+    <tr><td><code>ALERT_BOT_SENDER_ID</code></td><td>empty</td><td>Sender of the alert cards. In production this equals <code>LARK_APP_ID</code></td></tr>
+    <tr><td><code>FIXED_GROUP_CHAT_ID</code></td><td>empty</td><td>Empty means the bot answers in the alert group</td></tr>
+    <tr><td><code>SRE_CHAT_ID</code></td><td>empty</td><td>Where Send to SRE group posts. The bot must be a member</td></tr>
+    <tr><td><code>LARK_POLL_INTERVAL_SEC</code></td><td><code>0</code></td><td>Set <code>60</code> in production; polling is the only way alert cards are seen</td></tr>
+    <tr><td><code>ALERT_SOURCES</code></td><td><code>threshold,test-automation</code></td><td>Which alert kinds open incidents</td></tr>
+    <tr><td><code>ALERT_PUSH_SECRET</code></td><td>empty</td><td>Secret for <code>POST /alerts</code>. Empty disables the route</td></tr>
+    <tr><td><code>PAGERDUTY_ENABLED</code></td><td><code>1</code></td><td><code>0</code> runs without PagerDuty: a group alarm that @mentions the check person replaces the page</td></tr>
+    <tr><td><code>PD_ON_ACKNOWLEDGE</code></td><td><code>0</code></td><td><code>1</code> opens the PagerDuty incident, already acknowledged, as soon as someone acknowledges in Lark</td></tr>
+    <tr><td><code>PD_ROUTING_KEY</code></td><td>empty</td><td>PagerDuty Events API v2 integration key, used to trigger</td></tr>
+    <tr><td><code>PD_API_KEY</code>, <code>PD_FROM_EMAIL</code></td><td>empty</td><td>PagerDuty REST token and login email, used by the card buttons</td></tr>
+    <tr><td><code>PD_STATUS_SECRET</code></td><td><code>change-me</code></td><td>Zoho Flow must send this in <code>X-Status-Secret</code></td></tr>
+    <tr><td><code>AI_BACKEND</code></td><td><code>claude_code</code></td><td><code>claude_code</code>, <code>anthropic</code> or <code>off</code></td></tr>
+    <tr><td><code>AI_NOTES</code></td><td><code>1</code></td><td>AI note on each card state</td></tr>
+    <tr><td><code>CLAUDE_CODE_OAUTH_TOKEN</code></td><td>empty</td><td>Server login for the Claude Code CLI, from <code>claude setup-token</code></td></tr>
+    <tr><td><code>DEFAULT_WAIT_MINUTES</code></td><td><code>0</code></td><td>Fallback for <code>wait_minutes</code>; 0 means no acknowledge deadline</td></tr>
+    <tr><td><code>DEFAULT_FIRING_MINUTES</code></td><td><code>20</code></td><td>Fallback for <code>firing_minutes</code></td></tr>
+    <tr><td><code>SWEEP_INTERVAL_SEC</code></td><td><code>30</code></td><td>How often the clocks are checked</td></tr>
+    <tr><td><code>DATABASE_PATH</code>, <code>POLICY_PATH</code></td><td><code>alert_ir.sqlite3</code>, <code>policy.yaml</code></td><td>In Docker both live under <code>/data</code></td></tr>
+  </tbody>
+</table></div>
+<p>Do not put a comment on the same line as an empty value and expect it to be read as text; <code>config.py</code> strips inline <code># comments</code>.</p>
+<h3><code>policy.yaml</code></h3>
+<p>The file is re-read when it changes, so edits apply without a restart. Lookup order:</p>
+<ol>
+  <li><code>defaults</code>: <code>always_page</code>, <code>check_person</code> (Lark open_id), <code>check_person_name</code>, <code>wait_minutes</code>, <code>firing_minutes</code>.</li>
+  <li>The first entry in <code>rules</code> whose <code>match</code> regex fits the rule name. Matching is case-insensitive.</li>
+  <li><code>severity_overrides</code>: per-severity deadlines. P1, high and error set <code>wait_minutes: 5</code>.</li>
+  <li><code>severity_always_page</code>: P0 and critical always page. No rule can override this floor.</li>
+</ol>
+<p>Current rules: <code>^test-automation:</code> always pages, <code>payment|deposit|withdraw|login</code> always pages, and <code>provider.*drop</code> waits with a 30 minute firing clock.</p>
+
+<h2 id="deployment">Deployment</h2>
+<p>Production runs as one Docker container on the ECS server. Lark and Zoho Flow both need a public HTTPS URL to reach it.</p>
+<h3>Server</h3>
+<pre><code>cp .env.example .env &amp;&amp; nano .env                  # DRY_RUN=0, real keys
+mkdir -p data &amp;&amp; cp policy.yaml data/policy.yaml   # live policy file, edit without rebuilding
+docker compose up -d --build
+docker compose logs -f bot
+curl -s https://&lt;domain&gt;/health</code></pre>
+<ul>
+  <li>The container listens on <code>127.0.0.1:8080</code> only. The host's nginx owns port 443 and proxies to it (<code>deploy/nginx-alert-bot.conf</code>). Caddy is an optional compose profile for servers with no web server on 443.</li>
+  <li>State lives in <code>./data/</code> (SQLite file and <code>policy.yaml</code>) and survives rebuilds. Back it up.</li>
+  <li>Card times use <code>TZ</code>, default <code>Asia/Manila</code>.</li>
+  <li>Point an external monitor at <code>/health</code>. The bot cannot page about its own death.</li>
+</ul>
+<h3>Lark app</h3>
+<ul>
+  <li>Permissions: <code>im:message</code>, <code>im:message:send_as_bot</code>, <code>im:message.group_msg</code>, <code>im:chat:readonly</code>, and <code>vc:reserve</code> for Create meeting.</li>
+  <li>Event subscription: request URL <code>https://&lt;domain&gt;/lark/events</code>, event <code>im.message.receive_v1</code>. The card callback (<code>card.action.trigger</code>) uses the same URL.</li>
+  <li>Add the bot to the alert group and to the SRE group.</li>
+</ul>
+<h3>PagerDuty setup</h3>
+<p>The bot triggers incidents on the service <code>alert-ir-bot-test</code> through its Events API v2 integration; that integration key is <code>PD_ROUTING_KEY</code>. Incidents appear as "Triggered through the API" and, when a person clicks Normal / Resolve in Lark, "Resolved through the API".</p>
+<figure>
+  <img src="images/pagerduty-incidents.png" alt="PagerDuty Incidents, Recent Activity tab, showing test-automation incidents triggered and resolved through the API">
+  <figcaption>Picture 1: PagerDuty, Incidents, Recent Activity. Each bot incident shows one trigger and one resolve, both through the API.</figcaption>
+</figure>
+<figure>
+  <img src="images/pagerduty-service.png" alt="PagerDuty service page for alert-ir-bot-test">
+  <figcaption>Picture 2: the service <code>alert-ir-bot-test</code>, with its on-call person and escalation policy.</figcaption>
+</figure>
+<p>The service uses the escalation policy <code>alert-ir-test</code>.</p>
+<figure>
+  <img src="images/pagerduty-escalation-policy.png" alt="PagerDuty escalation policy alert-ir-test with two levels">
+  <figcaption>Picture 3: the escalation policy. Level 1 notifies the on-call user at once and escalates after 5 minutes; Level 2 notifies again; the policy repeats 0 times.</figcaption>
+</figure>
+<p>The webhook subscription that feeds Zoho Flow must include <code>incident.unacknowledged</code>, so the card goes red again after a snooze ends.</p>
+<h3>Zoho Flow setup</h3>
+<p>One flow, "PD incident → Lark", receives every PagerDuty webhook and forwards it to the bot with a Send Webhook step:</p>
+<pre><code>POST https://&lt;domain&gt;/pagerduty/status
+Header: X-Status-Secret: &lt;PD_STATUS_SECRET&gt;</code></pre>
+<p>The forwarded fields are <code>event</code>, <code>incident_id</code>, title, url, urgency, service, agent and <code>incident_key</code>. The bot builds and paints the card itself, so the flow only has to forward. Zoho Flow has no management API; changes are made by hand in its builder.</p>
+<figure>
+  <img src="images/zoho-flow.png" alt="Zoho Flow builder showing the flow PD incident to Lark: Webhook, Send Webhook, Decision">
+  <figcaption>Picture 4: the flow in the Zoho Flow builder. Webhook receives the PagerDuty event, Send Webhook forwards it to the bot, and a Decision step follows with branches triggered, acknowledged, escalation and condition.</figcaption>
+</figure>
+<h3>AI notes backend</h3>
+<p>There is no Anthropic API key. The default backend, <code>AI_BACKEND=claude_code</code>, runs the Claude Code CLI headless inside the container. On the server, run <code>claude setup-token</code> on a logged-in machine and put the token in <code>CLAUDE_CODE_OAUTH_TOKEN</code>. <code>AI_BACKEND=anthropic</code> switches to the SDK if a key ever exists, and <code>off</code> disables AI calls.</p>
+
+<h2 id="tests">Tests</h2>
+<p>Three test modules run with plain Python from <code>alert-ir-bot/</code>; pytest is not needed. Together with <code>simulate.sh</code> and the SQLite tables they are the whole test harness. There is no linter config or lockfile.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Command</th><th>Covers</th></tr></thead>
+  <tbody>
+    <tr><td><code>python -m tests.test_alert_parser</code></td><td>Real cards copied from the group. When a new card format appears, add it here first</td></tr>
+    <tr><td><code>python -m tests.test_pd_cards</code></td><td>One incident walked through trigger, escalate, acknowledge, snooze and resolve with fake PagerDuty and Lark. The order of the tests matters</td></tr>
+    <tr><td><code>python -m tests.test_check_person</code></td><td>The yellow prompt, the acknowledge card, both clocks and the buttons</td></tr>
+  </tbody>
+</table></div>
+
+<h2 id="limits">Known limits and open items</h2>
+<ul>
+  <li><strong>AI triage is not wired.</strong> <code>app/ai_triage.py</code> raises <code>NotImplementedError</code> on purpose, so the wait-for-check-person path is only reached once it returns <code>can_wait</code>. Until then every new alert pages.</li>
+  <li><strong>The escalation policy has two levels.</strong> <code>alert-ir-test</code> escalates to Level 2 after 5 minutes. PagerDuty's own escalation paints the card orange, the same colour as Send to SRE group. The design calls for one level so that orange only ever means a person sent it to SRE.</li>
+  <li><strong>Late edits to a run card are missed.</strong> The test-automation card is edited in place, so a failure that appears only in the final edit is not seen by the poller. The <code>POST /alerts</code> push avoids this.</li>
+  <li><strong>A real MonitorFlow alert has not been seen yet.</strong> Its card format is unknown; the text template in the parser is unverified and kept for <code>simulate.sh</code>.</li>
+  <li><strong>The <code>CRITICAL</code> threshold card from another automation is parsed as an alert</strong>, so it pages. Whether the bot should act on it is undecided. <code>ALERT_SOURCES</code> controls which kinds open incidents.</li>
+  <li><strong>The README is behind the code.</strong> It still describes an "escalate" reply word and an older Zoho Flow body. This document and <code>CLAUDE.md</code> are current.</li>
+  <li><strong>The code is simpler than the target stack.</strong> The vault's Tech Stack note describes Postgres, httpx and APScheduler; the code deliberately uses SQLite, <code>requests</code> and daemon threads.</li>
+  <li><strong>Open question:</strong> the Zoho flow still has a Decision step after Send Webhook. Do its branches still do anything, now that the bot builds the cards itself?</li>
+</ul>
+</main>
+</div>
+</body>
+</html>

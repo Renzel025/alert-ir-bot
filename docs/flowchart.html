@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>alert-ir-bot Flow Chart</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Layout idea: one reading column, two tall flow figures, card colours carry the only hue. */
+  :root {
+    --bg: #f4f6f9;
+    --surface: #ffffff;
+    --ink: #1a2230;
+    --muted: #586374;
+    --line: #8a95a5;
+    --red: #c63b3b;
+    --yellow: #b08408;
+    --orange: #cf6a1c;
+    --green: #2c8a57;
+    --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #11151b;
+      --surface: #1a202a;
+      --ink: #e7ebf1;
+      --muted: #9ba6b6;
+      --line: #6d7889;
+      --red: #ef6b6b;
+      --yellow: #e0b33a;
+      --orange: #f0924a;
+      --green: #56c28a;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #11151b;
+    --surface: #1a202a;
+    --ink: #e7ebf1;
+    --muted: #9ba6b6;
+    --line: #6d7889;
+    --red: #ef6b6b;
+    --yellow: #e0b33a;
+    --orange: #f0924a;
+    --green: #56c28a;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  main {
+    max-width: 1020px;
+    margin: 0 auto;
+    padding: 40px 20px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 36px;
+  }
+  header h1 {
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.2;
+    margin: 0 0 8px;
+    text-wrap: balance;
+  }
+  header p { margin: 0; max-width: 65ch; color: var(--muted); }
+  h2 {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0 0 4px;
+    text-wrap: balance;
+  }
+  section > p { margin: 0 0 14px; max-width: 65ch; color: var(--muted); font-size: 15px; }
+  figure { margin: 0; }
+  .canvas {
+    background: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+    border-radius: 10px;
+    padding: 16px;
+    overflow-x: auto;
+  }
+  .canvas svg { display: block; width: 100%; min-width: 720px; height: auto; }
+  figcaption { margin-top: 10px; max-width: 70ch; font-size: 14px; color: var(--muted); }
+  code { font-family: var(--font-mono); font-size: 0.92em; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--muted); }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid; }
+  .swatch.red { border-color: var(--red); background: color-mix(in srgb, var(--red) 16%, var(--surface)); }
+  .swatch.yellow { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 16%, var(--surface)); }
+  .swatch.orange { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 16%, var(--surface)); }
+  .swatch.green { border-color: var(--green); background: color-mix(in srgb, var(--green) 16%, var(--surface)); }
+
+  /* SVG parts */
+  svg text { font-family: var(--font-body); }
+  .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.25; }
+  .box.red { fill: color-mix(in srgb, var(--red) 13%, var(--surface)); stroke: var(--red); stroke-width: 1.75; }
+  .box.yellow { fill: color-mix(in srgb, var(--yellow) 13%, var(--surface)); stroke: var(--yellow); stroke-width: 1.75; }
+  .box.orange { fill: color-mix(in srgb, var(--orange) 13%, var(--surface)); stroke: var(--orange); stroke-width: 1.75; }
+  .box.green { fill: color-mix(in srgb, var(--green) 13%, var(--surface)); stroke: var(--green); stroke-width: 1.75; }
+  .t { font-size: 13px; font-weight: 600; fill: var(--ink); text-anchor: middle; }
+  .s { font-size: 11.5px; fill: var(--muted); text-anchor: middle; }
+  .m { font-family: var(--font-mono); font-size: 11px; }
+  .lbl { font-size: 11.5px; fill: var(--muted); }
+  .edge { fill: none; stroke: var(--line); stroke-width: 1.25; }
+  .head { fill: var(--line); }
+  .dot { fill: var(--line); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>How alert-ir-bot handles an alert</h1>
+    <p>Every alert ends in one of two places: a person clears it, or on-call is paged. When anything is unclear or fails, the bot pages.</p>
+  </header>
+
+  <section>
+    <h2>1. From alert to a decision</h2>
+    <p>The bot opens one incident per alert, then decides between waiting for the check person and paging.</p>
+    <figure>
+      <div class="canvas">
+        <svg viewBox="0 0 930 1180" role="img" aria-label="Flow from an alert arriving to the incident being resolved or paged">
+          <defs>
+            <marker id="arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="head" d="M0 0L10 5L0 10z"/>
+            </marker>
+          </defs>
+
+          <!-- connectors -->
+          <g class="edge">
+            <path d="M170 80 V106 H300 V128" marker-end="url(#arrow1)"/>
+            <path d="M430 80 V106 H300"/>
+            <path d="M300 186 V212" marker-end="url(#arrow1)"/>
+            <path d="M440 250 H608" marker-end="url(#arrow1)"/>
+            <path d="M300 286 V322" marker-end="url(#arrow1)"/>
+            <path d="M440 360 H608" marker-end="url(#arrow1)"/>
+            <path d="M300 396 V434" marker-end="url(#arrow1)"/>
+            <path d="M300 492 V518" marker-end="url(#arrow1)"/>
+            <path d="M300 592 V628" marker-end="url(#arrow1)"/>
+            <path d="M300 702 V738" marker-end="url(#arrow1)"/>
+            <path d="M300 812 V850" marker-end="url(#arrow1)"/>
+            <!-- collector to Page on-call -->
+            <path d="M440 556 H560 V1100" marker-end="url(#arrow1)"/>
+            <path d="M440 666 H560"/>
+            <path d="M440 776 H560"/>
+            <path d="M450 890 H560"/>
+            <path d="M540 1018 H560"/>
+            <!-- waiting outcomes -->
+            <path d="M230 928 V958 H145 V988" marker-end="url(#arrow1)"/>
+            <path d="M370 928 V958 H420 V988" marker-end="url(#arrow1)"/>
+          </g>
+          <circle class="dot" cx="560" cy="666" r="3"/>
+          <circle class="dot" cx="560" cy="776" r="3"/>
+          <circle class="dot" cx="560" cy="890" r="3"/>
+          <circle class="dot" cx="560" cy="1018" r="3"/>
+
+          <!-- sources -->
+          <rect class="box" x="50" y="24" width="240" height="56" rx="8"/>
+          <text class="t" x="170" y="48">Alert card in the Lark group</text>
+          <text class="s" x="170" y="66">poller reads the group every 60 s</text>
+
+          <rect class="box" x="310" y="24" width="240" height="56" rx="8"/>
+          <text class="t" x="430" y="48">Test run result pushed</text>
+          <text class="s" x="430" y="66"><tspan class="m">POST /alerts</tspan> from test automation</text>
+
+          <rect class="box" x="170" y="130" width="260" height="56" rx="8"/>
+          <text class="t" x="300" y="154">Dedupe and parse</text>
+          <text class="s" x="300" y="172">by message id; non-alerts are ignored</text>
+
+          <!-- recovery? -->
+          <polygon class="box" points="160,250 300,214 440,250 300,286"/>
+          <text class="t" x="300" y="254">Recovery card?</text>
+          <text class="lbl" x="448" y="243">yes</text>
+          <text class="lbl" x="308" y="308">no</text>
+          <rect class="box green" x="610" y="222" width="300" height="56" rx="8"/>
+          <text class="t" x="760" y="246">Close the open incident</text>
+          <text class="s" x="760" y="264">PagerDuty resolved too if it was paged</text>
+
+          <!-- same alert open? -->
+          <polygon class="box" points="160,360 300,324 440,360 300,396"/>
+          <text class="t" x="300" y="364">Same alert already open?</text>
+          <text class="lbl" x="448" y="353">yes</text>
+          <text class="lbl" x="308" y="418">no</text>
+          <rect class="box" x="610" y="332" width="300" height="56" rx="8"/>
+          <text class="t" x="760" y="356">Reply “Still firing” in its thread</text>
+          <text class="s" x="760" y="374">no new incident, no second page</text>
+
+          <rect class="box" x="170" y="436" width="260" height="56" rx="8"/>
+          <text class="t" x="300" y="460">Open one incident</text>
+          <text class="s" x="300" y="478">look up <tspan class="m">policy.yaml</tspan> for this rule</text>
+
+          <!-- policy -->
+          <polygon class="box" points="160,556 300,520 440,556 300,592"/>
+          <text class="t" x="300" y="560">Policy says always page?</text>
+          <text class="lbl" x="448" y="549">yes</text>
+          <text class="lbl" x="308" y="614">no</text>
+
+          <!-- AI triage -->
+          <polygon class="box" points="160,666 300,630 440,666 300,702"/>
+          <text class="t" x="300" y="670">AI triage says it can wait?</text>
+          <text class="lbl" x="448" y="659">no, or AI failed</text>
+          <text class="lbl" x="308" y="724">yes</text>
+
+          <!-- check person -->
+          <polygon class="box" points="160,776 300,740 440,776 300,812"/>
+          <text class="t" x="300" y="780">Check person configured?</text>
+          <text class="lbl" x="448" y="769">no</text>
+          <text class="lbl" x="308" y="834">yes</text>
+
+          <!-- waiting -->
+          <rect class="box yellow" x="150" y="852" width="300" height="76" rx="8"/>
+          <text class="t" x="300" y="876">Waiting on the check person</text>
+          <text class="s" x="300" y="894">yellow prompt card @mentions them</text>
+          <text class="s" x="300" y="910">clocks: <tspan class="m">wait_minutes</tspan> and <tspan class="m">firing_minutes</tspan></text>
+          <text class="lbl" x="458" y="883">clock passes</text>
+
+          <text class="lbl" x="137" y="976" text-anchor="end">“normal”</text>
+          <text class="lbl" x="428" y="976">“acknowledge”</text>
+
+          <rect class="box green" x="20" y="990" width="250" height="56" rx="8"/>
+          <text class="t" x="145" y="1014">Resolved, no page</text>
+          <text class="s" x="145" y="1032">only the check person can say normal</text>
+
+          <rect class="box" x="300" y="990" width="240" height="56" rx="8"/>
+          <text class="t" x="420" y="1014">Checking</text>
+          <text class="s" x="420" y="1032">still open at firing time: page</text>
+
+          <!-- page -->
+          <rect class="box red" x="410" y="1102" width="300" height="56" rx="8"/>
+          <text class="t" x="560" y="1126">Page on-call</text>
+          <text class="s" x="560" y="1144">continues in figure 2</text>
+        </svg>
+      </div>
+      <figcaption>Failed test-automation runs match an always-page rule, so they page at once. AI triage is not wired yet, so today every other new alert also pages. “Normal” from the check person resolves at any time, also after an acknowledge. Acknowledging never stops the clock.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>2. From the page to a human decision</h2>
+    <p>PagerDuty owns the incident state. The bot shows it as one Lark card and a person decides with one button.</p>
+    <figure>
+      <div class="canvas">
+        <svg viewBox="0 0 970 540" role="img" aria-label="Flow from paging on-call through PagerDuty and Zoho Flow to the Lark card and its three buttons">
+          <defs>
+            <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path class="head" d="M0 0L10 5L0 10z"/>
+            </marker>
+          </defs>
+
+          <g class="edge">
+            <path d="M230 62 H258" marker-end="url(#arrow2)"/>
+            <path d="M470 62 H498" marker-end="url(#arrow2)"/>
+            <path d="M710 62 H738" marker-end="url(#arrow2)"/>
+            <path d="M845 100 V140 H485 V172" marker-end="url(#arrow2)"/>
+            <path d="M485 218 V246 H165 V276" marker-end="url(#arrow2)"/>
+            <path d="M485 246 V276" marker-end="url(#arrow2)"/>
+            <path d="M485 246 H805 V276" marker-end="url(#arrow2)"/>
+            <path d="M165 334 V362" marker-end="url(#arrow2)"/>
+            <path d="M485 334 V362" marker-end="url(#arrow2)"/>
+            <path d="M805 334 V362" marker-end="url(#arrow2)"/>
+            <path d="M165 440 V468" marker-end="url(#arrow2)"/>
+            <path d="M485 440 V468" marker-end="url(#arrow2)"/>
+            <path d="M805 440 V468" marker-end="url(#arrow2)"/>
+          </g>
+
+          <!-- row A -->
+          <rect class="box red" x="20" y="24" width="210" height="76" rx="8"/>
+          <text class="t" x="125" y="48">Bot triggers PagerDuty</text>
+          <text class="s" x="125" y="66">one dedup key per incident</text>
+          <text class="s" x="125" y="82">retry every 60 s on failure</text>
+
+          <rect class="box" x="260" y="24" width="210" height="76" rx="8"/>
+          <text class="t" x="365" y="48">PagerDuty</text>
+          <text class="s" x="365" y="66">opens the incident</text>
+          <text class="s" x="365" y="82">and alerts on-call</text>
+
+          <rect class="box" x="500" y="24" width="210" height="76" rx="8"/>
+          <text class="t" x="605" y="48">Zoho Flow</text>
+          <text class="s" x="605" y="66">forwards every event to</text>
+          <text class="s m" x="605" y="82">POST /pagerduty/status</text>
+
+          <rect class="box red" x="740" y="24" width="210" height="76" rx="8"/>
+          <text class="t" x="845" y="48">Bot posts the red card</text>
+          <text class="s" x="845" y="66">one Lark card per incident</text>
+          <text class="s" x="845" y="82">AI note follows in 10–15 s</text>
+
+          <!-- human -->
+          <rect class="box" x="265" y="174" width="440" height="44" rx="8"/>
+          <text class="t" x="485" y="200">A person watches the recording and presses one button</text>
+
+          <!-- buttons -->
+          <rect class="box" x="20" y="278" width="290" height="56" rx="28"/>
+          <text class="t" x="165" y="302">Inform check person</text>
+          <text class="s" x="165" y="320">the automation itself broke</text>
+
+          <rect class="box" x="340" y="278" width="290" height="56" rx="28"/>
+          <text class="t" x="485" y="302">Normal / Resolve</text>
+          <text class="s" x="485" y="320">a maintenance or an enhancement caused it</text>
+
+          <rect class="box" x="660" y="278" width="290" height="56" rx="28"/>
+          <text class="t" x="805" y="302">Send to SRE group</text>
+          <text class="s" x="805" y="320">the service or game is really broken</text>
+
+          <!-- actions -->
+          <rect class="box" x="20" y="364" width="290" height="76" rx="8"/>
+          <text class="t" x="165" y="388">Acknowledge in PagerDuty</text>
+          <text class="s" x="165" y="406">then a yellow card @mentions the</text>
+          <text class="s" x="165" y="422">check person with the failed steps</text>
+
+          <rect class="box" x="340" y="364" width="290" height="76" rx="8"/>
+          <text class="t" x="485" y="388">Resolve in PagerDuty</text>
+          <text class="s" x="485" y="406">outcome <tspan class="m">human_normal</tspan> recorded</text>
+          <text class="s" x="485" y="422">for alerts the bot opened</text>
+
+          <rect class="box" x="660" y="364" width="290" height="76" rx="8"/>
+          <text class="t" x="805" y="388">Post failure card to the SRE group</text>
+          <text class="s" x="805" y="406">with the Watch recording link;</text>
+          <text class="s" x="805" y="422">PagerDuty is not touched</text>
+
+          <!-- results -->
+          <rect class="box yellow" x="20" y="470" width="290" height="44" rx="8"/>
+          <text class="t" x="165" y="496">Card turns yellow: acknowledged</text>
+
+          <rect class="box green" x="340" y="470" width="290" height="44" rx="8"/>
+          <text class="t" x="485" y="496">Card turns green: resolved</text>
+
+          <rect class="box orange" x="660" y="470" width="290" height="44" rx="8"/>
+          <text class="t" x="805" y="496">Card turns orange: escalated</text>
+        </svg>
+      </div>
+      <figcaption>The same Lark message is edited for every state. A click calls PagerDuty first and the card changes only on success; the PagerDuty event that follows comes back through Zoho Flow and repaints the card the same way. Yellow and orange cards keep Normal / Resolve and Send to SRE group, and yellow cards add Create meeting.</figcaption>
+    </figure>
+  </section>
+
+  <section>
+    <h2>Card colours</h2>
+    <ul class="legend">
+      <li><span class="swatch red"></span>Red: triggered, on-call paged</li>
+      <li><span class="swatch yellow"></span>Yellow: acknowledged or waiting on a person</li>
+      <li><span class="swatch orange"></span>Orange: escalated to SRE</li>
+      <li><span class="swatch green"></span>Green: resolved</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
